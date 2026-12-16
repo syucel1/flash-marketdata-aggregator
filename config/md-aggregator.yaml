@@ -1,0 +1,109 @@
+# Flash MD aggregator - example configuration (dev defaults).
+# Venue and source ids are persisted in the queues: never renumber, only add.
+
+queues: ./queues
+calendars: classpath        # or a directory of <CCY>.txt holiday files (design OQ-6)
+idle: backoff               # busy | yield | backoff
+statsIntervalMs: 10000
+
+venues:
+  - id: 99
+    name: SIM               # in-house simulator, used by `md-app devstack` and integration tests
+    symbolFormat: SLASH
+    subscribe: [EURUSD, GBPUSD, USDJPY]
+    connection:             # for `md-app adapter --venue SIM` against a separately started SimVenueMain
+      host: localhost
+      port: 9878
+      senderCompId: FLASHMD
+      targetCompId: SIMVENUE
+    adapter:
+      type: sim
+    sources:
+      - name: SIM
+        priority: 1
+        staleAfterMs: 2000
+
+  - id: 1
+    name: CLOB              # CLOB venue, sweepable CLOB
+    symbolFormat: SLASH
+    subscribe: [EURUSD, GBPUSD, USDJPY]
+    connection:             # conformance environment; prod values come from the deployment overlay
+      host: localhost
+      port: 4501
+      senderCompId: FLASHMD
+      targetCompId: CLOBVENUE
+      heartbeatSeconds: 30
+    adapter:
+      type: clob
+      bookType: MBP
+      marketDepth: 0
+      recovery: SNAPSHOT
+      requestsPerSecond: 20
+      requestBurst: 10
+      silenceMs: 5000
+      venueSilenceMs: 3000
+      username: FLASHMD01
+      passwordRef: env:CLOB_FIX_PASSWORD
+    sources:
+      - name: CLOB
+        liquidity: SWEEPABLE
+        firmness: FIRM
+        priority: 10
+        staleAfterMs: 2000
+
+normaliser:
+  heartbeatIntervalMs: 100
+  offMarketBps: 100
+  priceScales: {USDJPY: 4}
+  spotRefMaxAgeMs: 2000      # points-only forwards built on an older venue spot go out INDICATIVE
+
+engine:
+  maxDepth: 20
+  snapshotIntervalMs: 1000
+  crossAlertMs: 500
+  outrightRoll: CLEAR        # empty outright books at the 17:00 NY roll; EXPIRED_ONLY keeps future dates
+  views:                     # price-for-size views per size band (doc 03 section 4); no bands = no views
+    bands:
+      default: 1m, 5m, 10m
+      EURUSD: 1m, 2m, 5m, 10m, 25m
+    allocations: false       # combined view allocations too (OQ-12)
+  ranking: firm, priority, fresh, size
+  duplicates:
+    default: MAX
+  shards:
+    - id: 0
+      pairs: [EURUSD, GBPUSD, USDJPY]
+
+gateway:
+  bind: 0.0.0.0
+  port: 8080
+  # staticDir: ui/dist       # serve a local UI build instead of the one in the jar
+  allowedOrigins: []         # e.g. [https://md.example.com]; empty = any origin (dev)
+  auth: none                 # jwt in any shared environment
+  jwtSecretRef: env:MD_GATEWAY_JWT_SECRET
+  conflateMs: 100
+  minConflateMs: 20
+  maxDepth: 20
+  softQueueKb: 512
+  hardQueueKb: 8192
+  heartbeatSeconds: 15
+  idleSeconds: 45
+  authTimeoutSeconds: 10
+  forwardTenors: SN,1W,2W,1M,2M,3M,6M,1Y   # rows of the forwards grid in the trader view
+
+replication:                 # md-app replicate --role source | sink (OQ-3: until Chronicle Enterprise)
+  source:
+    port: 9600
+    streams: [md.normalised, md.aggregated.s0]
+    heartbeatMs: 1000
+  sink:
+    host: localhost            # the primary
+    port: 9600
+    streams: [md.normalised, md.aggregated.s0]
+    stateDir: queues/replication
+    deadAfterMs: 5000
+
+devstack:
+  pairs: [EURUSD, GBPUSD, USDJPY]
+  forwardTenors: SN, 1W, 1M, 3M   # sim streams these as forward books too (empty = spot only)
+  intervalMicros: 2000
